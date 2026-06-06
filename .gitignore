@@ -1,0 +1,15 @@
+
+*.db
+*.db-shm
+*.db-wal
+.DS_Store
+data/
+data/*.db
+data/*.db-shm
+data/*.db-wal
+node_modules
+npm-debug.log*
+public/
+reports/
+web/node_modules/
+deploy/*.log

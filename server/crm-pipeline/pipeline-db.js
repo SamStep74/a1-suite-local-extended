@@ -177,11 +177,11 @@ export function listConversations(db, orgId, filters = {}) {
 // ─── Integrations ───────────────────────────────────────────────────────────
 
 export function listIntegrations(db, orgId) {
-  return db.prepare("SELECT * FROM pipeline integrators WHERE org_id = ? ORDER BY connector_key").all(orgId);
+  return db.prepare("SELECT * FROM pipeline_integrations WHERE org_id = ? ORDER BY connector_key").all(orgId);
 }
 
 export function getIntegration(db, orgId, key) {
-  return db.prepare("SELECT * FROM pipeline integrators WHERE org_id = ? AND connector_key = ?").get(orgId, key) || null;
+  return db.prepare("SELECT * FROM pipeline_integrations WHERE org_id = ? AND connector_key = ?").get(orgId, key) || null;
 }
 
 export function upsertIntegration(db, orgId, integration) {
@@ -189,7 +189,7 @@ export function upsertIntegration(db, orgId, integration) {
   const existing = getIntegration(db, orgId, integration.connector_key);
   if (existing) {
     db.prepare(`
-      UPDATE pipeline integrators
+      UPDATE pipeline_integrations
       SET status = ?, environment = ?, config = ?, secret_hash = ?, secret_fingerprint = ?,
           scopes = ?, capabilities = ?, updated_at = ?
       WHERE org_id = ? AND id = ?
@@ -209,7 +209,7 @@ export function upsertIntegration(db, orgId, integration) {
   }
   const id = randomId("pipeline-int");
   db.prepare(`
-    INSERT INTO pipeline integrators (
+    INSERT INTO pipeline_integrations (
       id, org_id, connector_key, display_name, status, environment, auth_type,
       config, secret_hash, secret_fingerprint, scopes, capabilities, created_at, updated_at
     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)

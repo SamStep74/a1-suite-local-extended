@@ -126,6 +126,7 @@ const vatReturn = require("./vatReturn");
 const settingsStore = require("./settingsStore");
 const aiProvider = require("./aiProvider");
 const openNotebook = require("./openNotebook");
+const crmPipeline = require("./crm-pipeline/pipeline-app");
 const {
   assertPlatformTenantUser,
   attachPlatformTenant,
@@ -176,6 +177,7 @@ function buildApp(options = {}) {
   registerApi(app, db, { ...options, env });
   registerStatic(app);
   require("./localizationRoutes").registerLocalizationRoutes(app);
+  crmPipeline.mountPipelineRoutes(app, { db });
 
   app.addHook("onClose", () => {
     if (!options.db && typeof db.close === "function") db.close();

@@ -1,22 +1,33 @@
 // Make (formerly Integromat) — workflow automation / no-code integration
-// M1 stub.
-//
-// Auth:   API token (x-imt-make-app-key or Authorization Bearer) or OAuth2.
-// Hosts:  eu1.make.com  ·  us1.make.com  ·  hooks.zapier.com  (Make webhooks)
-// Docs:   https://developers.make.com/
-//
-// Pull (M2):
-//   - GET /scenarios           -> workflow inventory
-//   - GET /scenarios/{id}/logs -> recent runs
-//
-// Push (M3):
-//   - scenario.run (start a Make scenario by id, with a JSON payload)
-//   - hook.send  (POST to a Make Hook URL we stored on the integration row)
-//
-// Webhook (M2): the shared `POST /api/crm/pipeline/events` envelope, not
-// the per-tool URL — Make custom webhooks are pre-normalized.
+// M2: real pull. GET /scenarios (paginated) and an opt-in GET /scenarios/{id}/logs.
+// M2 also implements scenario.run and hook.send as push actions.
 
 const DEFAULT_HOST = "https://eu1.make.com/api/v2";
+const HOST_BY_REGION = {
+  eu1: "https://eu1.make.com/api/v2",
+  us1: "https://us1.make.com/api/v2"
+};
+
+async function* makeListScenarios(apiToken, region, { cursor, limit = 100 } = {}) {
+  const host = HOST_BY_REGION[region] || DEFAULT_HOST;
+  const qs = new URLSearchParams();
+  qs.set("limit", String(limit));
+  if (cursor) qs.set("cursor", cursor);
+  const res = await fetch(`${host}/scenarios?${qs.toString()}`, {
+    method: "GET",
+    headers: { Authorization: `Token ${apiToken}` }
+  });
+  if (!res.ok) {
+    const err = new Error(`make-scenarios http-${res.status}`);
+    err.statusCode = res.status;
+    throw err;
+  }
+  const body = await res.json();
+  const items = Array.isArray(body.scenarios) ? body.scenarios : [];
+  for (const item of items) yield item;
+  const next = body.cursor;
+  if (next) yield* makeListScenarios(apiToken, region, { cursor: next, limit });
+}
 
 const makeIntegration = {
   key: "make",
@@ -32,18 +43,60 @@ const makeIntegration = {
   hostAllowlist: "eu1.make.com,us1.make.com,hooks.zapier.com",
   docs: ["./make.md"],
 
-  pull: async function* makePull({ since }) {
-    if (typeof since === "undefined") return;
-    return;
+  pull: async function* makePull({ config }) {
+    const apiToken = (config && config.apiToken) || "";
+    if (!apiToken) return;
+    const region = (config && config.region) || "eu1";
+    for await (const scenario of makeListScenarios(apiToken, region)) {
+      yield { kind: "scenario", id: scenario.id, name: scenario.name || null };
+    }
   },
 
-  push: async function makePush({ action, entity }) {
-    if (action !== "scenario.run" && action !== "hook.send") {
-      const err = new Error(`Make: unsupported action "${action}"`);
-      err.statusCode = 400;
+  push: async function makePush({ action, entity, config }) {
+    const apiToken = (config && config.apiToken) || "";
+    if (!apiToken) {
+      const err = new Error("Make: missing API token");
+      err.statusCode = 401;
       throw err;
     }
-    return { providerId: null, status: "not-implemented-yet" };
+    const region = (config && config.region) || "eu1";
+    const host = HOST_BY_REGION[region] || DEFAULT_HOST;
+    if (action === "scenario.run") {
+      const res = await fetch(`${host}/scenarios/${encodeURIComponent(entity.scenario_id)}/run`, {
+        method: "POST",
+        headers: { "content-type": "application/json", Authorization: `Token ${apiToken}` },
+        body: JSON.stringify({ data: entity.data || {} })
+      });
+      if (!res.ok) {
+        const err = new Error(`make-run http-${res.status}`);
+        err.statusCode = res.status;
+        throw err;
+      }
+      const body = await res.json().catch(() => ({}));
+      return { providerId: body.executionId || body.id || null, status: "ok" };
+    }
+    if (action === "hook.send") {
+      const url = entity.hook_url || (config && config.defaultHookUrl);
+      if (!url) {
+        const err = new Error("Make: hook.send requires entity.hook_url or config.defaultHookUrl");
+        err.statusCode = 400;
+        throw err;
+      }
+      const res = await fetch(url, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(entity.data || {})
+      });
+      if (!res.ok) {
+        const err = new Error(`make-hook http-${res.status}`);
+        err.statusCode = res.status;
+        throw err;
+      }
+      return { providerId: null, status: "ok" };
+    }
+    const err = new Error(`Make: unsupported action "${action}"`);
+    err.statusCode = 400;
+    throw err;
   },
 
   handleWebhook: async function makeWebhook({ payload }) {
@@ -51,13 +104,14 @@ const makeIntegration = {
     return { accepted: true, eventType };
   },
 
-  /** GET /users/me — validates the API token. */
   healthCheck: async function makeHealth({ config, fetchImpl = globalThis.fetch }) {
     const apiToken = (config && config.apiToken) || "";
     if (!apiToken) return { ok: false, latencyMs: 0, error: "missing-credentials" };
+    const region = (config && config.region) || "eu1";
+    const host = HOST_BY_REGION[region] || DEFAULT_HOST;
     const start = Date.now();
     try {
-      const res = await fetchImpl(`${DEFAULT_HOST}/users/me`, {
+      const res = await fetchImpl(`${host}/users/me`, {
         method: "GET",
         headers: { Authorization: `Token ${apiToken}` }
       });

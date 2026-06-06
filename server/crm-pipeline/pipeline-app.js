@@ -210,7 +210,7 @@ export function mountPipelineRoutes(app, { db }) {
     const check = await runConnectorHealth(db, user.org_id, def.key, config);
     const now = new Date().toISOString();
     db.prepare(`
-      UPDATE pipeline integrators
+      UPDATE pipeline_integrations
       SET last_health_status = ?, last_health_at = ?, last_health_latency = ?, updated_at = ?
       WHERE org_id = ? AND connector_key = ?
     `).run(check.ok ? "ok" : "error", now, check.latencyMs || null, now, user.org_id, def.key);
@@ -236,7 +236,7 @@ export function mountPipelineRoutes(app, { db }) {
     const now = new Date().toISOString();
     if (row) {
       db.prepare(`
-        UPDATE pipeline integrators SET last_sync_at = ?, last_sync_cursor = ?, updated_at = ?
+        UPDATE pipeline_integrations SET last_sync_at = ?, last_sync_cursor = ?, updated_at = ?
         WHERE org_id = ? AND id = ?
       `).run(now, result.nextCursor || null, now, user.org_id, row.id);
     }
@@ -296,16 +296,22 @@ export function mountPipelineRoutes(app, { db }) {
     // first matching org. Real multi-tenant resolution comes in M2 with the
     // dedicated webhook secret.
     const integration = db.prepare(
-      "SELECT * FROM pipeline integrators WHERE connector_key = ? ORDER BY created_at LIMIT 1"
+      "SELECT * FROM pipeline_integrations WHERE connector_key = ? ORDER BY created_at LIMIT 1"
     ).get(def.key);
     if (!integration) {
       return { accepted: false, reason: "integration-not-configured" };
     }
     const result = receiveConnectorWebhook(db, integration.org_id, def.key, {
       payload: request.body || {},
+      rawBody: request.raw?.body || JSON.stringify(request.body || {}),
       headers: request.headers || {},
       config: JSON.parse(integration.config || "{}")
     });
+    if (result.accepted === false && /signature/.test(result.reason || "")) {
+      const err = new Error(result.reason);
+      err.statusCode = 401;
+      throw err;
+    }
     return result;
   });
 
@@ -323,16 +329,22 @@ export function mountPipelineRoutes(app, { db }) {
       return { accepted: false, reason: `unknown-connector:${body.connectorKey}` };
     }
     const integration = db.prepare(
-      "SELECT * FROM pipeline integrators WHERE connector_key = ? ORDER BY created_at LIMIT 1"
+      "SELECT * FROM pipeline_integrations WHERE connector_key = ? ORDER BY created_at LIMIT 1"
     ).get(def.key);
     if (!integration) {
       return { accepted: false, reason: "integration-not-configured" };
     }
     const result = receiveConnectorWebhook(db, integration.org_id, def.key, {
       payload: body.payload || body,
+      rawBody: request.raw?.body || JSON.stringify(body || {}),
       headers: { "x-generic-event-id": body.eventId || "" },
       config: JSON.parse(integration.config || "{}")
     });
+    if (result.accepted === false && /signature/.test(result.reason || "")) {
+      const err = new Error(result.reason);
+      err.statusCode = 401;
+      throw err;
+    }
     return result;
   });
 }

@@ -19168,7 +19168,7 @@ test("salesperson can capture, score, route, and convert an Armenian SMB lead", 
     const listed = await app.inject({ method: "GET", url: "/api/crm/leads?status=qualified", headers: { cookie } });
     assert.equal(listed.statusCode, 200, listed.body);
     assert.ok(listed.json().leads.some(item => item.id === lead.id));
-    assert.ok(listed.json().summary.qualifiedPipeline >= 2800000);
+    assert.ok(listed.json().summary.qualifiedTube >= 2800000);
 
     const converted = await app.inject({
       method: "POST",
@@ -22823,7 +22823,7 @@ test("analytics semantic metrics expose definitions and drilldowns with role acc
 
     const ids = body.metrics.map(metric => metric.id);
     for (const id of [
-      "pipeline-value",
+      "tube-value",
       "forecast-weighted",
       "campaign-roi",
       "receivables-aging",
@@ -23107,7 +23107,7 @@ test("analytics reports export owner and accountant packets from semantic snapsh
     assert.match(accountantBody.report.checksum, /^[a-f0-9]{64}$/);
     assert.ok(accountantBody.report.payload.metrics.some(metric => metric.metricId === "overdue-exposure" && metric.latestValue === 960000));
     assert.ok(accountantBody.report.payload.metrics.some(metric => metric.metricId === "vat-readiness"));
-    assert.equal(accountantBody.report.payload.metrics.some(metric => metric.metricId === "pipeline-value"), false);
+    assert.equal(accountantBody.report.payload.metrics.some(metric => metric.metricId === "tube-value"), false);
     assert.ok(accountantBody.report.exportContent.includes("overdue-exposure"));
     assert.ok(accountantBody.report.exportContent.includes("HayHashvapah Finance"));
     assert.ok(accountantBody.report.exportContent.includes("960000"));
@@ -23129,7 +23129,7 @@ test("analytics reports export owner and accountant packets from semantic snapsh
     assert.equal(ownerBody.report.format, "json");
     assert.equal(ownerBody.report.metricCount, 8);
     assert.equal(ownerBody.report.snapshotCount, 16);
-    assert.ok(ownerBody.report.payload.metrics.some(metric => metric.metricId === "pipeline-value"));
+    assert.ok(ownerBody.report.payload.metrics.some(metric => metric.metricId === "tube-value"));
     assert.ok(ownerBody.report.payload.metrics.some(metric => metric.metricId === "campaign-roi"));
     assert.ok(ownerBody.report.payload.metrics.some(metric => metric.metricId === "overdue-exposure"));
     assert.ok(ownerBody.report.exportContent.includes("\"reportType\": \"owner\""));
@@ -23378,7 +23378,7 @@ test("analytics role dashboards tailor metrics, actions, and permissions by role
     const ownerBody = owner.json();
     assert.equal(ownerBody.role, "Owner");
     assert.equal(ownerBody.dashboardId, "owner-operating");
-    assert.deepEqual(ownerBody.primaryMetricIds, ["pipeline-value", "forecast-weighted", "campaign-roi", "overdue-exposure", "sla-risk"]);
+    assert.deepEqual(ownerBody.primaryMetricIds, ["tube-value", "forecast-weighted", "campaign-roi", "overdue-exposure", "sla-risk"]);
     assert.equal(ownerBody.permissions.canCaptureSnapshots, true);
     assert.equal(ownerBody.permissions.canCreateOwnerReport, true);
     assert.equal(ownerBody.permissions.canCreateAccountantReport, true);
@@ -23401,7 +23401,7 @@ test("analytics role dashboards tailor metrics, actions, and permissions by role
     assert.equal(sales.statusCode, 200, sales.body);
     const salesBody = sales.json();
     assert.equal(salesBody.dashboardId, "sales-growth");
-    assert.deepEqual(salesBody.primaryMetricIds, ["pipeline-value", "forecast-weighted", "campaign-roi"]);
+    assert.deepEqual(salesBody.primaryMetricIds, ["tube-value", "forecast-weighted", "campaign-roi"]);
     assert.equal(salesBody.permissions.canCaptureSnapshots, false);
     assert.equal(salesBody.permissions.canReadReports, false);
     assert.equal(salesBody.summaryCards.some(card => card.metricId === "vat-readiness"), false);
@@ -23450,7 +23450,7 @@ test("campaign performance connects spend, pipeline, paid revenue, and customer 
     const body = response.json();
     assert.equal(body.summary.campaignCount, 1);
     assert.equal(body.summary.totalSpend, 250000);
-    assert.equal(body.summary.influencedPipeline, 720000);
+    assert.equal(body.summary.influencedTube, 720000);
     assert.equal(body.summary.paidRevenue, 420000);
     assert.equal(body.summary.roiPercent, 68);
     assert.equal(body.definitions.paidRevenue, "Paid invoices and payment receipts from attributed customers");
@@ -23462,7 +23462,7 @@ test("campaign performance connects spend, pipeline, paid revenue, and customer 
     assert.equal(campaign.customerCount, 1);
     assert.equal(campaign.dealCount, 1);
     assert.equal(campaign.spend, 250000);
-    assert.equal(campaign.influencedPipeline, 720000);
+    assert.equal(campaign.influencedTube, 720000);
     assert.equal(campaign.paidRevenue, 420000);
     assert.equal(campaign.roiPercent, 68);
     assert.ok(campaign.attributions.some(item => item.customerId === "cust-van" && item.dealId === "deal-van-season"));

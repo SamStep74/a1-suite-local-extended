@@ -21,7 +21,7 @@ Operator installation, backup, and tenant transfer procedures are documented in
 ## CRM AI section — Pipeline (extended)
 
 This fork adds a native **Pipeline** module under the existing CRM suite app
-(modeled on the Pipedrive UX pattern) plus 10 tool-integration layers.
+(modeled on the marketplace UX pattern) plus 10 tool-integration layers.
 The architecture, design, and build plan live in
 [`docs/crm-pipeline/INTEGRATION-PLAN.md`](docs/crm-pipeline/INTEGRATION-PLAN.md);
 the file map and M1/M2 wiring notes are in
@@ -41,7 +41,7 @@ operator adds the host to `ARMOSPHERA_ONE_EGRESS_ALLOWLIST`):
 - **Instantly** — cold email outreach at scale
 - **Pixxi** — lead capture / form submissions
 
-> Pipedrive itself is **not** integrated — it is the *reference pattern*
+> The reference pattern is not in this product — it is historical context only
 > that this module is built on, sovereignly. No data leaves your server.
 
 ## Run (local server)

@@ -3,7 +3,7 @@ import { createRoot } from "react-dom/client";
 import "./styles.css";
 import { FinanceTrialBalancePanel, FinanceStatementsPanel, FinanceVatPanel, FinanceExpenseForm, LegalSearchPanel, FinanceBillForm, FinancePayrollForm, FinancePayablesPanel, FinanceOpeningBalancesPanel, FinanceOpeningBalancesForm, FinanceExpenseListPanel, FinanceBillListPanel, FinancePayrollRunsPanel, FinanceTaxRatesPanel, FinanceChartOfAccountsPanel, FinanceLocalizationToolsPanel } from "./finance.jsx";
 import { CrmQuotesPanel, CrmDealsBoard, CrmQuoteForm, CrmActivityPanel } from "./crm.jsx";
-import PipelineMount from "./crm-pipeline/PipelineMount.jsx";
+import TubeMount from "./crm-tube/TubeMount.jsx";
 import { CreateTicketForm, DeskTicketList } from "./desk.jsx";
 import { PeopleEmployeeForm, PeopleRegistryPanel } from "./people.jsx";
 import { DocsCreateForm, DocsRegistryPanel } from "./docs.jsx";
@@ -776,7 +776,7 @@ function App() {
   if (loading) return <div className="boot">A1 Suite</div>;
   if (!session || !suite) return <Login onDone={load} />;
 
-  // Pilot pipeline datasets, bundled into one prop to avoid ~86-way prop drilling.
+  // Pilot tube datasets, bundled into one prop to avoid ~86-way prop drilling.
   const pilot = {
     pilotTemplateData,
     pilotOwnerBriefs,
@@ -3523,7 +3523,7 @@ function Workspace({ suite, audit, customer360, serviceConsole, securityMfa, rol
         body: {
           dealTitle: `${lead.companyName} onboarding package`,
           nextStep: "Send quote and schedule onboarding call",
-          forecastCategory: lead.rating === "hot" ? "commit" : "pipeline"
+          forecastCategory: lead.rating === "hot" ? "commit" : "tube"
         }
       });
       setActionState(`lead:converted:${lead.id}`);
@@ -3886,7 +3886,7 @@ function Workspace({ suite, audit, customer360, serviceConsole, securityMfa, rol
           </div>
           )}
           {crmLeadData && (
-            <LeadPipeline
+            <LeadTube
               data={crmLeadData}
               actionState={actionState}
               onCaptureLead={capturePilotLead}
@@ -4027,7 +4027,7 @@ function Workspace({ suite, audit, customer360, serviceConsole, securityMfa, rol
           {crmActivities && (
             <CrmActivityPanel data={crmActivities} />
           )}
-          {selectedApp === "crm" && <PipelineMount api={api} />}
+          {selectedApp === "crm" && <TubeMount api={api} />}
           <QuoteApprovalPanel
             quote={createdQuote}
             approval={quoteApproval}
@@ -5340,7 +5340,7 @@ function Customer360({ data, actionState, onAskLegal, onRecordPromise, onSendRem
       <div className="rows">
         {data.crm.deals.map(deal => (
           <div className="row" key={deal.id}>
-            <span>{deal.title} · {deal.forecastCategory || "pipeline"} · {deal.healthStatus || "unreviewed"}</span>
+            <span>{deal.title} · {deal.forecastCategory || "tube"} · {deal.healthStatus || "unreviewed"}</span>
             <strong>{sensitiveMoney(deal.value)}</strong>
           </div>
         ))}
@@ -5543,7 +5543,7 @@ function Metric({ label, value }) {
   );
 }
 
-function LeadPipeline({ data, actionState, onCaptureLead, onConvertLead }) {
+function LeadTube({ data, actionState, onCaptureLead, onConvertLead }) {
   const leads = data.leads || [];
   const firstConvertible = leads.find(lead => ["qualified", "new"].includes(lead.status));
   return (
@@ -5551,7 +5551,7 @@ function LeadPipeline({ data, actionState, onCaptureLead, onConvertLead }) {
       <div className="panel-head">
         <div>
           <span className="section-label">A1 CRM</span>
-          <h2>Lead pipeline</h2>
+          <h2>Lead tube</h2>
         </div>
         <button
           className="mini-action"
@@ -5564,7 +5564,7 @@ function LeadPipeline({ data, actionState, onCaptureLead, onConvertLead }) {
       </div>
       <div className="lead-summary">
         <Metric label="hot leads" value={data.summary?.hot || 0} />
-        <Metric label="qualified pipeline" value={money(data.summary?.qualifiedPipeline || 0)} />
+        <Metric label="qualified tube" value={money(data.summary?.qualifiedTube || 0)} />
         <Metric label="converted" value={data.summary?.converted || 0} />
       </div>
       <div className="lead-list">
@@ -5607,7 +5607,7 @@ function CampaignRoiPanel({ data }) {
       </div>
       <div className="campaign-summary">
         <Metric label="spend" value={money(data.summary?.totalSpend || 0)} />
-        <Metric label="pipeline" value={money(data.summary?.influencedPipeline || 0)} />
+        <Metric label="tube" value={money(data.summary?.influencedTube || 0)} />
         <Metric label="paid revenue" value={money(data.summary?.paidRevenue || 0)} />
       </div>
       <div className="campaign-list">
@@ -5629,7 +5629,7 @@ function CampaignRoiPanel({ data }) {
 function SemanticMetricsPanel({ data, snapshots, reports = [], userRole, actionState, onCaptureSnapshot, onCreateReport }) {
   const metrics = data.metrics || [];
   const priorityMetrics = [
-    "pipeline-value",
+    "tube-value",
     "forecast-weighted",
     "overdue-exposure",
     "sla-risk",

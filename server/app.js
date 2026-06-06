@@ -21,7 +21,7 @@ const ARMENIA_TIME_ZONE = "Asia/Yerevan";
 const SYSTEM_APP_ASSIGNMENT_ROLES = new Set(["Admin"]);
 const ANALYTICS_REPORT_METRICS = {
   owner: [
-    "pipeline-value",
+    "tube-value",
     "forecast-weighted",
     "campaign-roi",
     "receivables-aging",
@@ -36,7 +36,7 @@ const ROLE_DASHBOARD_CONFIGS = {
   Owner: {
     dashboardId: "owner-operating",
     title: "Owner operating dashboard",
-    metricIds: ["pipeline-value", "forecast-weighted", "campaign-roi", "overdue-exposure", "sla-risk"],
+    metricIds: ["tube-value", "forecast-weighted", "campaign-roi", "overdue-exposure", "sla-risk"],
     nextActions: [
       ["analytics.snapshot.capture", "Capture metric snapshot", "Freeze today’s operating metrics for reports."],
       ["analytics.report.owner", "Generate owner report", "Export full operating packet for management review."],
@@ -47,7 +47,7 @@ const ROLE_DASHBOARD_CONFIGS = {
   Admin: {
     dashboardId: "admin-control",
     title: "Admin control dashboard",
-    metricIds: ["pipeline-value", "overdue-exposure", "ticket-backlog", "sla-risk", "vat-readiness"],
+    metricIds: ["tube-value", "overdue-exposure", "ticket-backlog", "sla-risk", "vat-readiness"],
     nextActions: [
       ["analytics.snapshot.capture", "Capture metric snapshot", "Freeze semantic metrics before access or backup review."],
       ["analytics.report.owner", "Generate owner report", "Export full operating packet for admin review."],
@@ -67,7 +67,7 @@ const ROLE_DASHBOARD_CONFIGS = {
   Salesperson: {
     dashboardId: "sales-growth",
     title: "Sales growth dashboard",
-    metricIds: ["pipeline-value", "forecast-weighted", "campaign-roi"],
+    metricIds: ["tube-value", "forecast-weighted", "campaign-roi"],
     nextActions: [
       ["crm.forecast.review", "Review forecast", "Update deal health and commit category."],
       ["crm.lead.convert", "Convert hot lead", "Move qualified Armenian SMB lead into customer and deal."],
@@ -107,7 +107,7 @@ const ROLE_DASHBOARD_CONFIGS = {
   Auditor: {
     dashboardId: "auditor-evidence",
     title: "Auditor evidence dashboard",
-    metricIds: ["pipeline-value", "overdue-exposure", "sla-risk", "vat-readiness"],
+    metricIds: ["tube-value", "overdue-exposure", "sla-risk", "vat-readiness"],
     nextActions: [
       ["analytics.report.review", "Review report packets", "Inspect checksum-backed owner and accountant reports."],
       ["analytics.snapshot.review", "Review snapshot checksums", "Check time-series evidence captured for reporting period."],
@@ -126,7 +126,7 @@ const vatReturn = require("./vatReturn");
 const settingsStore = require("./settingsStore");
 const aiProvider = require("./aiProvider");
 const openNotebook = require("./openNotebook");
-const crmPipeline = require("./crm-pipeline/pipeline-app");
+const crmTube = require("./crm-tube/tube-app");
 const {
   assertPlatformTenantUser,
   attachPlatformTenant,
@@ -177,7 +177,7 @@ function buildApp(options = {}) {
   registerApi(app, db, { ...options, env });
   registerStatic(app);
   require("./localizationRoutes").registerLocalizationRoutes(app);
-  crmPipeline.mountPipelineRoutes(app, { db });
+  crmTube.mountTubeRoutes(app, { db });
 
   app.addHook("onClose", () => {
     if (!options.db && typeof db.close === "function") db.close();
@@ -3278,7 +3278,8 @@ function registerApi(app, db, options = {}) {
     const user = await app.auth(request);
     return {
       kpis: getKpis(db, user.org_id),
-      pipeline: getPipeline(db, user.org_id),
+      pipeline: getTubeStats(db, user.org_id),
+      tube: getTubeStats(db, user.org_id),
       service: getServiceStats(db, user.org_id),
       automation: getAutomationRules(db, user.org_id),
       events: getEventStats(db, user.org_id),
@@ -42495,10 +42496,10 @@ function getCrmLeadSummary(db, orgId) {
     WHERE org_id = ?
     GROUP BY status
   `).all(orgId);
-  const summary = { total: 0, qualifiedPipeline: 0, converted: 0, hot: 0, byStatus: rows };
+  const summary = { total: 0, qualifiedTube: 0, converted: 0, hot: 0, byStatus: rows };
   for (const row of rows) {
     summary.total += row.count;
-    if (row.status === "qualified") summary.qualifiedPipeline += row.value;
+    if (row.status === "qualified") summary.qualifiedTube += row.value;
     if (row.status === "converted") summary.converted += row.count;
   }
   summary.hot = db.prepare("SELECT COUNT(*) AS count FROM crm_leads WHERE org_id = ? AND rating = 'hot' AND status != 'converted'").get(orgId).count;
@@ -42519,7 +42520,7 @@ function getCampaignPerformance(db, orgId, customerId = "") {
     totalSpend: sum.totalSpend + campaign.spend,
     leadCount: sum.leadCount + campaign.leadCount,
     customerCount: sum.customerCount + campaign.customerCount,
-    influencedPipeline: sum.influencedPipeline + campaign.influencedPipeline,
+    influencedTube: sum.influencedTube + campaign.influencedTube,
     acceptedRevenue: sum.acceptedRevenue + campaign.acceptedRevenue,
     paidRevenue: sum.paidRevenue + campaign.paidRevenue
   }), {
@@ -42527,7 +42528,7 @@ function getCampaignPerformance(db, orgId, customerId = "") {
     totalSpend: 0,
     leadCount: 0,
     customerCount: 0,
-    influencedPipeline: 0,
+    influencedTube: 0,
     acceptedRevenue: 0,
     paidRevenue: 0
   });
@@ -42535,7 +42536,7 @@ function getCampaignPerformance(db, orgId, customerId = "") {
   return {
     summary,
     definitions: {
-      influencedPipeline: "Open deal value from attributed leads and customers",
+      influencedTube: "Open deal value from attributed leads and customers",
       acceptedRevenue: "Accepted quote totals from attributed quote or deal context",
       paidRevenue: "Paid invoices and payment receipts from attributed customers",
       roiPercent: "(paid revenue - campaign spend) / campaign spend"
@@ -42552,7 +42553,7 @@ function formatCampaignPerformance(db, orgId, row, customerId = "") {
   const customerIds = unique(attributions.map(item => item.customerId).filter(Boolean));
   const dealIds = unique(attributions.map(item => item.dealId).filter(Boolean));
   const quoteIds = unique(attributions.map(item => item.quoteId).filter(Boolean));
-  const influencedPipeline = sumDeals(db, orgId, dealIds);
+  const influencedTube = sumDeals(db, orgId, dealIds);
   const acceptedRevenue = sumAcceptedQuotes(db, orgId, quoteIds, dealIds);
   const paidRevenue = sumPaidRevenue(db, orgId, customerIds);
   const spend = row.budget;
@@ -42571,7 +42572,7 @@ function formatCampaignPerformance(db, orgId, row, customerId = "") {
     customerCount: customerIds.length,
     dealCount: dealIds.length,
     quoteCount: quoteIds.length,
-    influencedPipeline,
+    influencedTube,
     acceptedRevenue,
     paidRevenue,
     roiPercent: roiPercent(paidRevenue, spend),
@@ -42753,12 +42754,12 @@ function getSemanticMetrics(db, orgId, user = null, reportDate = DEFAULT_REPORT_
 
   const metrics = [
     {
-      id: "pipeline-value",
+      id: "tube-value",
       label: "Pipeline value",
       value: forecast.totals.value,
       unit: "AMD",
       formula: "Sum open CRM deal value",
-      definition: "Total AMD value of non-won CRM deals that remain in the operating pipeline.",
+      definition: "Total AMD value of non-won CRM deals that remain in the operating tube.",
       sourceApps: ["Armosphera CRM"],
       refreshCadence: "live",
       ownerRole: "Salesperson",
@@ -43305,7 +43306,7 @@ function buildAnalyticsReportPayload(db, orgId, { reportType, periodKey, format,
         vatReadinessControls: latest["vat-readiness"] || 0
       }
       : {
-        pipelineValue: latest["pipeline-value"] || 0,
+        pipelineValue: latest["tube-value"] || 0,
         weightedForecast: latest["forecast-weighted"] || 0,
         campaignRoi: latest["campaign-roi"] || 0,
         overdueExposure: latest["overdue-exposure"] || 0,
@@ -43548,7 +43549,7 @@ function getSemanticMetricDrilldown(db, orgId, user, metricId, reportDate = DEFA
 }
 
 function getSemanticMetricRecords(db, orgId, metricId, reportDate = DEFAULT_REPORT_DATE) {
-  if (metricId === "pipeline-value") {
+  if (metricId === "tube-value") {
     return getCrmForecastSummary(db, orgId).deals.map(deal => ({
       sourceApp: "Armosphera CRM",
       dealId: deal.id,
@@ -43811,7 +43812,7 @@ function normalizeCrmDealForecastInput(body) {
     throwInvalidCrmDealForecastMetadata();
   }
   return {
-    forecastCategory: normalizeCrmDealForecastChoice(body, "forecastCategory", ["pipeline", "best_case", "commit", "omitted"]),
+    forecastCategory: normalizeCrmDealForecastChoice(body, "forecastCategory", ["tube", "best_case", "commit", "omitted"]),
     closeDate: normalizeCrmDealForecastDate(body, "closeDate"),
     managerNote: normalizeCrmDealForecastText(body, "managerNote", { minLength: 10, maxLength: 1000 })
   };
@@ -43935,7 +43936,7 @@ function getCrmDeals(db, orgId, customerId = "") {
 }
 
 function formatCrmDeal(row) {
-  const fallbackCategory = row.stage === "Won" ? "closed_won" : "pipeline";
+  const fallbackCategory = row.stage === "Won" ? "closed_won" : "tube";
   const weightedValue = row.weighted_value ?? Math.round(Number(row.value || 0) * Number(row.probability || 0) / 100);
   return {
     id: row.id,
@@ -43997,7 +43998,7 @@ function getCrmForecastSummary(db, orgId, user = null) {
   const deals = getCrmDeals(db, orgId).filter(deal => deal.stage !== "Won");
   const categoryMap = new Map();
   for (const deal of deals) {
-    const key = deal.forecastCategory || "pipeline";
+    const key = deal.forecastCategory || "tube";
     const current = categoryMap.get(key) || { forecastCategory: key, count: 0, value: 0, weightedValue: 0 };
     current.count += 1;
     current.value += Number(deal.value || 0);
@@ -44168,9 +44169,9 @@ function normalizeCrmLeadConversionInput(body, lead) {
   if (!isPlainObject(input)) {
     throwInvalidCrmLeadConversionMetadata();
   }
-  const defaultForecastCategory = lead.rating === "hot" ? "commit" : "pipeline";
+  const defaultForecastCategory = lead.rating === "hot" ? "commit" : "tube";
   return {
-    forecastCategory: normalizeCrmLeadConversionChoice(input, "forecastCategory", ["pipeline", "best_case", "commit"], defaultForecastCategory),
+    forecastCategory: normalizeCrmLeadConversionChoice(input, "forecastCategory", ["tube", "best_case", "commit"], defaultForecastCategory),
     dealTitle: normalizeCrmLeadConversionText(input, "dealTitle", {
       fallback: buildCrmLeadConversionDefaultDealTitle(lead),
       minLength: 2,
@@ -44899,7 +44900,7 @@ function createAiDealRiskBrief(db, user, body) {
   const recommendedNextActions = buildAiDealRiskActions(deal, context, riskLevel);
   const groundingSources = buildAiDealRiskGrounding(deal, context);
   const confidence = Math.min(96, 70 + groundingSources.length * 5);
-  const forecastLabel = context.forecast?.forecastCategory || deal.forecastCategory || "pipeline";
+  const forecastLabel = context.forecast?.forecastCategory || deal.forecastCategory || "tube";
   const summary = [
     `${deal.title} for ${customer.name} is ${riskLevel} risk (${riskScore}/100) before the ${forecastLabel} forecast review.`,
     context.openInvoices.length > 0 ? `HayHashvapah exposure is ${context.receivables.summary.totalOpen.toLocaleString("hy-AM")} AMD across ${context.openInvoices.length} open invoice(s).` : "HayHashvapah shows no open invoice blocker for this deal.",
@@ -46229,7 +46230,7 @@ function getKpis(db, orgId) {
   ];
 }
 
-function getPipeline(db, orgId) {
+function getTubeStats(db, orgId) {
   return db.prepare(`
     SELECT stage, COUNT(*) AS count, COALESCE(SUM(value), 0) AS value, ROUND(AVG(probability), 0) AS probability
     FROM deals

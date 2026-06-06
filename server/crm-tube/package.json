@@ -1,0 +1,10 @@
+{
+  "type": "module",
+  "private": true,
+  "description": "A1 CRM Tube — native sales engagement hub + 10 tool-integration layers. Sovereign by default.",
+  "exports": {
+    ".": "./registry.js",
+    "./sync": "./sync.js",
+    "./upsert": "./upsert.js"
+  }
+}

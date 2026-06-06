@@ -28,6 +28,7 @@ function openDatabase(dbPath) {
   ensureDocsTemplateLayer(db);
   ensureQuoteLayer(db);
   ensureCrmSalesLayer(db);
+  ensureCrmPipelineLayer(db);
   ensureCatalogLayer(db);
   ensureInventoryLayer(db);
   ensureMarketingLayer(db);
@@ -6813,6 +6814,23 @@ function ensureCrmSalesLayer(db) {
     const leadCount = db.prepare("SELECT COUNT(*) AS count FROM crm_leads WHERE org_id = ?").get(org.id).count;
     if (leadCount === 0) seedCrmLeads(db, org.id);
   }
+}
+
+// A1 CRM Pipeline — applies server/crm-pipeline/migrations/001-pipeline.sql.
+// Idempotent: every CREATE uses IF NOT EXISTS.
+function ensureCrmPipelineLayer(db) {
+  const migrationPath = path.join(__dirname, "crm-pipeline", "migrations", "001-pipeline.sql");
+  let sql = "";
+  try {
+    sql = fs.readFileSync(migrationPath, "utf8");
+  } catch (error) {
+    if (error && error.code === "ENOENT") {
+      // Migration file missing — skip; the developer should ship it.
+      return;
+    }
+    throw error;
+  }
+  db.exec(sql);
 }
 
 function ensureCatalogLayer(db) {

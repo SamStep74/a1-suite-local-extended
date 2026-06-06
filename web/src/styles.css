@@ -748,6 +748,63 @@ textarea {
   min-width: 0;
 }
 
+.crm-deals-board {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 12px;
+  align-items: start;
+}
+
+.crm-deals-column {
+  min-height: 180px;
+  display: grid;
+  gap: 10px;
+  align-content: start;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface-2);
+}
+
+.crm-deals-column-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-bottom: 8px;
+  border-bottom: 3px solid var(--brand);
+}
+
+.crm-deal-card {
+  cursor: grab;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 10px;
+  background: #fff;
+  transition: opacity 120ms ease, transform 120ms ease, box-shadow 120ms ease;
+}
+
+.crm-deal-card:active {
+  cursor: grabbing;
+}
+
+.crm-deal-card.is-dragging {
+  opacity: 0.55;
+  transform: scale(0.98);
+}
+
+.crm-deal-card.is-busy {
+  box-shadow: 0 0 0 2px rgba(46, 117, 182, 0.18);
+}
+
+.crm-deals-empty {
+  min-height: 82px;
+  display: grid;
+  place-items: center;
+  border: 1px dashed var(--line);
+  border-radius: var(--radius);
+}
+
 .score {
   width: 46px;
   height: 46px;

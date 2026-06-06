@@ -18,6 +18,32 @@ Built by evolving the Armosphera-One prototype; folds in HayHashvapah Finance
 Operator installation, backup, and tenant transfer procedures are documented in
 `docs/deployment/a1-suite-installation-transfer-trilingual.md`.
 
+## CRM AI section — Pipeline (extended)
+
+This fork adds a native **Pipeline** module under the existing CRM suite app
+(modeled on the Pipedrive UX pattern) plus 10 tool-integration layers.
+The architecture, design, and build plan live in
+[`docs/crm-pipeline/INTEGRATION-PLAN.md`](docs/crm-pipeline/INTEGRATION-PLAN.md);
+the file map and M1/M2 wiring notes are in
+[`docs/crm-pipeline/SCAFFOLDING.md`](docs/crm-pipeline/SCAFFOLDING.md).
+
+Integrated tools (M1 scaffold — all default to `status=planned` until the
+operator adds the host to `ARMOSPHERA_ONE_EGRESS_ALLOWLIST`):
+
+- **Apollo** — contact & company enrichment
+- **CloudTalk** — calls, recordings, click-to-call
+- **respond.io** — WhatsApp / Messenger / Instagram / Telegram inbox
+- **Surfe** — LinkedIn-first contact enrichment
+- **Dexatel** — SMS / OTP / voice notifications
+- **Make** — workflow automation orchestrator
+- **Webflow** — site form submissions + CMS push-back
+- **Closely** — LinkedIn + email outreach sequences
+- **Instantly** — cold email outreach at scale
+- **Pixxi** — lead capture / form submissions
+
+> Pipedrive itself is **not** integrated — it is the *reference pattern*
+> that this module is built on, sovereignly. No data leaves your server.
+
 ## Run (local server)
 
 ```bash

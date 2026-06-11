@@ -18,7 +18,11 @@ import {
   listIntegrations,
   getIntegration,
   upsertIntegration,
-  appendAudit
+  appendAudit,
+  // M1.5 v0.5 — surfaces the v0.5 UI consumes
+  listSequences, getSequence, createSequence, updateSequence, deleteSequence,
+  listSequenceEnrollments, enrollContactsInSequence,
+  listInboxForEntity, findContactsForEnrich, writeContactEnrichment
 } from "./tube-db.js";
 import {
   runConnectorHealth,
@@ -290,6 +294,226 @@ export function mountTubeRoutes(app, { db }) {
       payload: { connectorKey: def.key, action: body.action, status: result.status }
     });
     return { ok: true, result };
+  });
+
+  // ─── v0.5 surfaces ─────────────────────────────────────────────────────────
+
+  /** GET /api/crm/tube/inbox?entityType=tube_deal&entityId=...&limit=20
+   *  Returns the union of activities + conversations tagged with
+   *  the given entity. The DealsBoard drawer consumes this. */
+  app.get("/api/crm/tube/inbox", async (request) => {
+    const user = await app.auth(request);
+    requireCrmApp(db, user);
+    const q = request.query || {};
+    const entityType = String(q.entityType || "");
+    const id = String(q.id || q.entityId || "");
+    if (!entityType || !id) {
+      const err = new Error("entityType and id are required");
+      err.statusCode = 400;
+      throw err;
+    }
+    if (entityType !== "tube_deal" && entityType !== "tube_contact") {
+      const err = new Error(`Unsupported entityType: ${entityType}`);
+      err.statusCode = 400;
+      throw err;
+    }
+    const messages = listInboxForEntity(db, user.org_id, {
+      entityType, id, limit: q.limit
+    });
+    return { messages };
+  });
+
+  /** POST /api/crm/tube/contacts/enrich
+   *  Body: { contactIds: [...] }
+   *  Runs the configured enrichment provider against each contact
+   *  and writes the result back to tube_contacts.enrichment.
+   *  Defaults to apollo.contact.enrich; falls back to surfe. */
+  app.post("/api/crm/tube/contacts/enrich", async (request) => {
+    const user = await app.auth(request);
+    requireCrmApp(db, user);
+    const body = request.body || {};
+    const ids = Array.isArray(body.contactIds) ? body.contactIds.filter(s => typeof s === "string" && s.length > 0) : [];
+    if (ids.length === 0) {
+      const err = new Error("contactIds must be a non-empty array");
+      err.statusCode = 400;
+      throw err;
+    }
+    const rows = findContactsForEnrich(db, user.org_id, ids);
+    if (rows.length === 0) {
+      return { ok: true, enriched: 0, skipped: ids.length, results: [] };
+    }
+    // Pick the first configured enrichment connector for this org
+    // in priority order: apollo -> surfe -> pixxi.
+    const priorities = ["apollo", "surfe", "pixxi"];
+    const intRows = listIntegrations(db, user.org_id);
+    const byKey = new Map(intRows.map(r => [r.connector_key, r]));
+    const chosen = priorities.find(k => byKey.has(k) && (byKey.get(k).status === "connected" || byKey.get(k).status === "configured"))
+      || (intRows.find(r => ["apollo", "surfe", "pixxi"].includes(r.connector_key))?.connector_key);
+    if (!chosen) {
+      const err = new Error("No enrichment connector configured (need apollo, surfe, or pixxi)");
+      err.statusCode = 412;
+      throw err;
+    }
+    const intRow = byKey.get(chosen);
+    const config = intRow ? JSON.parse(intRow.config || "{}") : {};
+    const results = [];
+    let enriched = 0;
+    let failed = 0;
+    for (const row of rows) {
+      try {
+        const result = await runConnectorPush(db, user.org_id, chosen, {
+          action: chosen === "surfe" ? "contact.enrich" : "contact.enrich",
+          entity: row,
+          config
+        });
+        if (result && result.payload) {
+          writeContactEnrichment(db, user.org_id, row.id, result.payload);
+          enriched += 1;
+          results.push({ id: row.id, status: "ok" });
+        } else {
+          results.push({ id: row.id, status: "no-payload" });
+        }
+      } catch (err) {
+        failed += 1;
+        results.push({ id: row.id, status: "error", error: String(err && err.message || err) });
+      }
+    }
+    appendAudit(db, user.org_id, {
+      actor_user_id: user.id,
+      action: "contact.bulk.enrich",
+      target_type: "contact",
+      target_id: null,
+      payload: { connector: chosen, requested: ids.length, enriched, failed }
+    });
+    return { ok: true, enriched, failed, skipped: ids.length - rows.length, connector: chosen, results };
+  });
+
+  /** POST /api/crm/tube/sequences/enroll
+   *  Body: { sequenceId, contactIds: [...] } */
+  app.post("/api/crm/tube/sequences/enroll", async (request) => {
+    const user = await app.auth(request);
+    requireCrmApp(db, user);
+    const body = request.body || {};
+    const sequenceId = String(body.sequenceId || "");
+    const ids = Array.isArray(body.contactIds) ? body.contactIds.filter(s => typeof s === "string" && s.length > 0) : [];
+    if (!sequenceId || ids.length === 0) {
+      const err = new Error("sequenceId and a non-empty contactIds are required");
+      err.statusCode = 400;
+      throw err;
+    }
+    const seq = getSequence(db, user.org_id, sequenceId);
+    if (!seq) {
+      const err = new Error("Sequence not found");
+      err.statusCode = 404;
+      throw err;
+    }
+    const n = enrollContactsInSequence(db, user.org_id, sequenceId, ids);
+    appendAudit(db, user.org_id, {
+      actor_user_id: user.id,
+      action: "sequence.enroll",
+      target_type: "sequence",
+      target_id: sequenceId,
+      payload: { requested: ids.length, enrolled: n }
+    });
+    return { ok: true, enrolled: n, requested: ids.length };
+  });
+
+  /** GET /api/crm/tube/sequences */
+  app.get("/api/crm/tube/sequences", async (request) => {
+    const user = await app.auth(request);
+    requireCrmApp(db, user);
+    return { sequences: listSequences(db, user.org_id) };
+  });
+
+  /** POST /api/crm/tube/sequences
+   *  Body: { name, description?, steps: [...], isActive? } */
+  app.post("/api/crm/tube/sequences", async (request) => {
+    const user = await app.auth(request);
+    requireCrmApp(db, user);
+    const body = request.body || {};
+    if (!body.name || typeof body.name !== "string") {
+      const err = new Error("name is required");
+      err.statusCode = 400;
+      throw err;
+    }
+    const seq = createSequence(db, user.org_id, {
+      name: body.name,
+      description: body.description,
+      steps: Array.isArray(body.steps) ? body.steps : [],
+      isActive: !!body.isActive,
+      integration_key: body.integrationKey || body.integration_key || null
+    });
+    appendAudit(db, user.org_id, {
+      actor_user_id: user.id,
+      action: "sequence.create",
+      target_type: "sequence",
+      target_id: seq.id,
+      payload: { name: seq.name }
+    });
+    return { ok: true, sequence: seq };
+  });
+
+  /** GET /api/crm/tube/sequences/:id */
+  app.get("/api/crm/tube/sequences/:id", async (request) => {
+    const user = await app.auth(request);
+    requireCrmApp(db, user);
+    const seq = getSequence(db, user.org_id, request.params.id);
+    if (!seq) {
+      const err = new Error("Sequence not found");
+      err.statusCode = 404;
+      throw err;
+    }
+    const enrollments = listSequenceEnrollments(db, user.org_id, request.params.id);
+    return { sequence: seq, enrollments };
+  });
+
+  /** PUT /api/crm/tube/sequences/:id
+   *  Body: partial sequence — name, description, steps, isActive, integrationKey */
+  app.put("/api/crm/tube/sequences/:id", async (request) => {
+    const user = await app.auth(request);
+    requireCrmApp(db, user);
+    const body = request.body || {};
+    const next = updateSequence(db, user.org_id, request.params.id, {
+      name: body.name,
+      description: body.description,
+      steps: body.steps,
+      isActive: body.isActive,
+      integration_key: body.integrationKey || body.integration_key
+    });
+    if (!next) {
+      const err = new Error("Sequence not found");
+      err.statusCode = 404;
+      throw err;
+    }
+    appendAudit(db, user.org_id, {
+      actor_user_id: user.id,
+      action: "sequence.update",
+      target_type: "sequence",
+      target_id: next.id,
+      payload: { name: next.name, isActive: next.is_active }
+    });
+    return { ok: true, sequence: next };
+  });
+
+  /** DELETE /api/crm/tube/sequences/:id */
+  app.delete("/api/crm/tube/sequences/:id", async (request) => {
+    const user = await app.auth(request);
+    requireCrmApp(db, user);
+    const seq = getSequence(db, user.org_id, request.params.id);
+    if (!seq) {
+      const err = new Error("Sequence not found");
+      err.statusCode = 404;
+      throw err;
+    }
+    deleteSequence(db, user.org_id, request.params.id);
+    appendAudit(db, user.org_id, {
+      actor_user_id: user.id,
+      action: "sequence.delete",
+      target_type: "sequence",
+      target_id: request.params.id,
+      payload: { name: seq.name }
+    });
+    return { ok: true };
   });
 
   // ─── Inbound webhooks (per-connector + generic) ──────────────────────────

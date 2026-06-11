@@ -244,3 +244,225 @@ export function appendAudit(db, orgId, entry) {
     nowIso()
   );
 }
+
+// ─── Sequences (M1.5 v0.5) ────────────────────────────────────────────────
+
+export function listSequences(db, orgId) {
+  return db.prepare(`
+    SELECT id, name, description, steps, is_active, integration_key, external_id,
+           created_at, updated_at
+    FROM tube_sequences
+    WHERE org_id = ?
+    ORDER BY updated_at DESC
+  `).all(orgId).map(row => ({
+    id: row.id,
+    name: row.name,
+    description: row.description,
+    is_active: !!row.is_active,
+    integration_key: row.integration_key,
+    external_id: row.external_id,
+    step_count: countSteps(row.steps),
+    created_at: row.created_at,
+    updated_at: row.updated_at
+  }));
+}
+
+function countSteps(stepsJson) {
+  try {
+    const arr = JSON.parse(stepsJson || "[]");
+    return Array.isArray(arr) ? arr.length : 0;
+  } catch { return 0; }
+}
+
+export function getSequence(db, orgId, sequenceId) {
+  return db.prepare(`
+    SELECT * FROM tube_sequences WHERE org_id = ? AND id = ?
+  `).get(orgId, sequenceId) || null;
+}
+
+export function createSequence(db, orgId, seq) {
+  const id = seq.id || ("seq_" + cryptoRandomHex(10));
+  const now = nowIso();
+  const steps = JSON.stringify(Array.isArray(seq.steps) ? seq.steps : []);
+  db.prepare(`
+    INSERT INTO tube_sequences (id, org_id, name, description, steps, is_active, integration_key, external_id, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(
+    id, orgId, String(seq.name || "Untitled sequence").trim(),
+    seq.description || null, steps,
+    seq.isActive ? 1 : 0,
+    seq.integration_key || null, seq.external_id || null,
+    now, now
+  );
+  return getSequence(db, orgId, id);
+}
+
+export function updateSequence(db, orgId, sequenceId, patch) {
+  const cur = getSequence(db, orgId, sequenceId);
+  if (!cur) return null;
+  const steps = Array.isArray(patch.steps) ? JSON.stringify(patch.steps) : cur.steps;
+  db.prepare(`
+    UPDATE tube_sequences
+       SET name = ?, description = ?, steps = ?, is_active = ?,
+           integration_key = ?, external_id = ?, updated_at = ?
+     WHERE org_id = ? AND id = ?
+  `).run(
+    patch.name ?? cur.name,
+    patch.description ?? cur.description,
+    steps,
+    patch.isActive != null ? (patch.isActive ? 1 : 0) : cur.is_active,
+    patch.integration_key ?? cur.integration_key,
+    patch.external_id ?? cur.external_id,
+    nowIso(), orgId, sequenceId
+  );
+  return getSequence(db, orgId, sequenceId);
+}
+
+export function deleteSequence(db, orgId, sequenceId) {
+  db.prepare("DELETE FROM tube_sequences WHERE org_id = ? AND id = ?").run(orgId, sequenceId);
+}
+
+export function enrollContactsInSequence(db, orgId, sequenceId, contactIds) {
+  // Idempotent on (sequenceId, contactId) — re-enrolling an active
+  // contact returns the existing enrollment. UNIQUE is implied by
+  // having a single row per (sequence, contact) and we use INSERT OR
+  // IGNORE so the v0.5 doesn't have to surface a 409.
+  const now = nowIso();
+  const insert = db.prepare(`
+    INSERT OR IGNORE INTO tube_sequence_enrollments
+      (id, org_id, sequence_id, contact_id, status, enrolled_at, next_run_at)
+    VALUES (?, ?, ?, ?, 'active', ?, ?)
+  `);
+  const tx = db.transaction((ids) => {
+    let n = 0;
+    for (const contactId of ids) {
+      // Skip enrollments where the contact doesn't exist in this org
+      const exists = db.prepare(
+        "SELECT 1 FROM tube_contacts WHERE org_id = ? AND id = ?"
+      ).get(orgId, contactId);
+      if (!exists) continue;
+      const enrollmentId = "enr_" + cryptoRandomHex(10);
+      const result = insert.run(enrollmentId, orgId, sequenceId, contactId, now, now);
+      if (result.changes > 0) n += 1;
+    }
+    return n;
+  });
+  return tx(contactIds);
+}
+
+export function listSequenceEnrollments(db, orgId, sequenceId) {
+  return db.prepare(`
+    SELECT id, contact_id, status, enrolled_at, next_run_at
+    FROM tube_sequence_enrollments
+    WHERE org_id = ? AND sequence_id = ?
+    ORDER BY enrolled_at DESC
+  `).all(orgId, sequenceId);
+}
+
+// ─── Inbox (M1.5 v0.5) ────────────────────────────────────────────────────
+
+/** Unified inbox: returns activities + conversations tagged with
+ *  a particular entity. The frontend uses this to render the
+ *  per-deal activity drawer. */
+export function listInboxForEntity(db, orgId, { entityType, id, limit = 20 }) {
+  const safeLimit = Math.max(1, Math.min(100, Number(limit) || 20));
+  if (entityType === "tube_deal") {
+    return db.prepare(`
+      SELECT
+        'activity'            AS kind,
+        a.id                  AS id,
+        a.contact_id          AS contact_id,
+        c.full_name           AS contact_name,
+        a.kind                AS channel,
+        a.subject             AS subject,
+        a.body                AS body,
+        a.occurred_at         AS occurred_at,
+        a.created_at          AS created_at
+      FROM tube_activities a
+      LEFT JOIN tube_contacts c ON c.id = a.contact_id
+      WHERE a.org_id = ? AND a.deal_id = ?
+      UNION ALL
+      SELECT
+        'conversation'        AS kind,
+        conv.id               AS id,
+        conv.contact_id       AS contact_id,
+        c.full_name           AS contact_name,
+        conv.channel          AS channel,
+        conv.subject          AS subject,
+        conv.last_message     AS body,
+        conv.last_message_at  AS occurred_at,
+        conv.updated_at       AS created_at
+      FROM tube_conversations conv
+      LEFT JOIN tube_contacts c ON c.id = conv.contact_id
+      WHERE conv.org_id = ? AND conv.deal_id = ?
+      ORDER BY occurred_at DESC
+      LIMIT ?
+    `).all(orgId, id, orgId, id, safeLimit);
+  }
+  if (entityType === "tube_contact") {
+    return db.prepare(`
+      SELECT
+        'activity'            AS kind,
+        a.id                  AS id,
+        a.contact_id          AS contact_id,
+        c.full_name           AS contact_name,
+        a.kind                AS channel,
+        a.subject             AS subject,
+        a.body                AS body,
+        a.occurred_at         AS occurred_at,
+        a.created_at          AS created_at
+      FROM tube_activities a
+      LEFT JOIN tube_contacts c ON c.id = a.contact_id
+      WHERE a.org_id = ? AND a.contact_id = ?
+      UNION ALL
+      SELECT
+        'conversation'        AS kind,
+        conv.id               AS id,
+        conv.contact_id       AS contact_id,
+        c.full_name           AS contact_name,
+        conv.channel          AS channel,
+        conv.subject          AS subject,
+        conv.last_message     AS body,
+        conv.last_message_at  AS occurred_at,
+        conv.updated_at       AS created_at
+      FROM tube_conversations conv
+      LEFT JOIN tube_contacts c ON c.id = conv.contact_id
+      WHERE conv.org_id = ? AND conv.contact_id = ?
+      ORDER BY occurred_at DESC
+      LIMIT ?
+    `).all(orgId, id, orgId, id, safeLimit);
+  }
+  return [];
+}
+
+// ─── Bulk contact enrich ─────────────────────────────────────────────────
+
+/** Returns the contact rows for a list of ids in this org. The
+ *  route layer feeds these into the existing integration push
+ *  pipeline (apollo.contact.enrich / surfe.contact.enrich /
+ *  pixxi.contact.enrich) and writes the resulting enrichment
+ *  JSON back to tube_contacts.enrichment. */
+export function findContactsForEnrich(db, orgId, contactIds) {
+  if (!Array.isArray(contactIds) || contactIds.length === 0) return [];
+  const placeholders = contactIds.map(() => "?").join(",");
+  return db.prepare(`
+    SELECT id, full_name, first_name, last_name, email, phone, linkedin_url, domain,
+           source, source_id
+    FROM tube_contacts
+    WHERE org_id = ? AND id IN (${placeholders})
+  `).all(orgId, ...contactIds);
+}
+
+export function writeContactEnrichment(db, orgId, contactId, enrichment) {
+  db.prepare(`
+    UPDATE tube_contacts
+       SET enrichment = ?, status = 'enriched', updated_at = ?
+     WHERE org_id = ? AND id = ?
+  `).run(JSON.stringify(enrichment || {}), nowIso(), orgId, contactId);
+}
+
+// ─── Crypto / time helpers (file-local) ───────────────────────────────────
+
+function cryptoRandomHex(len) {
+  return crypto.randomBytes(len).toString("hex");
+}

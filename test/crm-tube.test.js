@@ -244,3 +244,89 @@ test("receiveConnectorWebhook returns accepted=false for unknown connectors", as
   assert.strictEqual(result.accepted, false);
   assert.match(result.reason, /unknown-connector/);
 });
+
+// ─── Schema-drift guard ──────────────────────────────────────────────────────
+//
+// The shim above is intentionally naive (it doesn't actually validate
+// column names). The audit pass that landed on the v0.5 fixes
+// caught 3 production bugs the shim hid:
+//   1. listInboxForEntity referenced `conv.last_message` (no such
+//      column on tube_conversations).
+//   2. enrollContactsInSequence called `db.transaction()` (no such
+//      API on node:sqlite / DatabaseSync, the production driver).
+//   3. findContactsForEnrich referenced `domain` (no such column
+//      on tube_contacts; it lives on tube_organizations).
+//
+// Bugs 1 + 3 are now fixed; bug 2 is fixed by using manual
+// BEGIN/COMMIT/ROLLBACK. To prevent the next round of drift we
+// parse the real migration 001-tube.sql and assert every column
+// the helpers reference is declared. If a future migration adds
+// or renames a column without updating the helpers, this test
+// fails before the route layer ever 500s.
+test("schema-drift guard: tube-db.js helpers only reference columns that exist in 001-tube.sql", () => {
+  const fs = require("node:fs");
+  const path = require("node:path");
+  const migrationPath = path.join(
+    __dirname, "..", "server", "crm-tube", "migrations", "001-tube.sql"
+  );
+  const sql = fs.readFileSync(migrationPath, "utf8");
+
+  // Parse columns from CREATE TABLE blocks. v0.5 keeps the
+  // migration as a flat CREATE TABLE IF NOT EXISTS per table —
+  // good enough for the drift guard; if v1 introduces ALTER TABLE
+  // ADD COLUMN this guard needs to learn that.
+  const tableColumns = new Map();
+  const re = /CREATE TABLE\s+IF NOT EXISTS\s+(\w+)\s*\(([\s\S]*?)\);/gi;
+  let m;
+  while ((m = re.exec(sql)) !== null) {
+    const table = m[1];
+    const body = m[2];
+    const cols = [];
+    for (const line of body.split("\n")) {
+      const lm = line.match(/^\s*(\w+)\s+/);
+      if (lm) cols.push(lm[1]);
+    }
+    tableColumns.set(table, cols);
+  }
+
+  function assertCols(tableName, refs) {
+    const cols = tableColumns.get(tableName);
+    assert.ok(cols, `migration 001-tube.sql must declare ${tableName}`);
+    for (const col of refs) {
+      assert.ok(cols.includes(col), `${tableName} must declare column "${col}" — referenced by tube-db.js helpers`);
+    }
+  }
+
+  // The columns the M1.5 v0.5 helpers read from / write to.
+  // If a helper stops using one of these, drop it from the list.
+  assertCols("tube_contacts", [
+    "id", "org_id", "first_name", "last_name", "full_name",
+    "email", "phone", "linkedin_url", "source", "source_id", "enrichment",
+    "status", "updated_at", "organization_id"
+  ]);
+  assertCols("tube_organizations", ["id", "org_id", "name", "domain"]);
+  assertCols("tube_activities", [
+    "id", "org_id", "deal_id", "contact_id", "kind", "subject",
+    "body", "occurred_at", "created_at"
+  ]);
+  assertCols("tube_conversations", [
+    "id", "org_id", "contact_id", "deal_id", "channel", "subject",
+    "last_message_at", "updated_at"
+  ]);
+  assertCols("tube_sequences", [
+    "id", "org_id", "name", "description", "steps", "is_active",
+    "integration_key", "created_at", "updated_at"
+  ]);
+  assertCols("tube_sequence_enrollments", [
+    "id", "org_id", "sequence_id", "contact_id", "status",
+    "enrolled_at", "next_run_at"
+  ]);
+
+  // Negative assertions — the columns the verifier caught as
+  // missing. If a future migration adds one of these, the guard
+  // explicitly fails so the producer has to opt in deliberately.
+  assert.ok(!tableColumns.get("tube_contacts").includes("domain"),
+    "tube_contacts must NOT have a `domain` column — it lives on tube_organizations. The v0.5 audit caught a SELECT referencing it.");
+  assert.ok(!tableColumns.get("tube_conversations").includes("last_message"),
+    "tube_conversations must NOT have a `last_message` column — use `subject` for the body preview. The v0.5 audit caught a SELECT referencing it.");
+});

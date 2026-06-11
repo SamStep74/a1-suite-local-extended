@@ -327,27 +327,36 @@ export function enrollContactsInSequence(db, orgId, sequenceId, contactIds) {
   // contact returns the existing enrollment. UNIQUE is implied by
   // having a single row per (sequence, contact) and we use INSERT OR
   // IGNORE so the v0.5 doesn't have to surface a 409.
+  //
+  // Production DB is `node:sqlite` (DatabaseSync) — no
+  // `db.transaction()` API. The previous version used
+  // better-sqlite3's `db.transaction(fn)` helper, which silently
+  // doesn't exist on node:sqlite. Use manual BEGIN / COMMIT
+  // / ROLLBACK so both drivers behave the same way.
   const now = nowIso();
   const insert = db.prepare(`
     INSERT OR IGNORE INTO tube_sequence_enrollments
       (id, org_id, sequence_id, contact_id, status, enrolled_at, next_run_at)
     VALUES (?, ?, ?, ?, 'active', ?, ?)
   `);
-  const tx = db.transaction((ids) => {
-    let n = 0;
-    for (const contactId of ids) {
-      // Skip enrollments where the contact doesn't exist in this org
-      const exists = db.prepare(
-        "SELECT 1 FROM tube_contacts WHERE org_id = ? AND id = ?"
-      ).get(orgId, contactId);
-      if (!exists) continue;
+  const existsQ = db.prepare(
+    "SELECT 1 FROM tube_contacts WHERE org_id = ? AND id = ?"
+  );
+  let n = 0;
+  db.exec("BEGIN");
+  try {
+    for (const contactId of contactIds) {
+      if (!existsQ.get(orgId, contactId)) continue;
       const enrollmentId = "enr_" + cryptoRandomHex(10);
       const result = insert.run(enrollmentId, orgId, sequenceId, contactId, now, now);
       if (result.changes > 0) n += 1;
     }
-    return n;
-  });
-  return tx(contactIds);
+    db.exec("COMMIT");
+  } catch (err) {
+    try { db.exec("ROLLBACK"); } catch { /* swallow — original error is the real one */ }
+    throw err;
+  }
+  return n;
 }
 
 export function listSequenceEnrollments(db, orgId, sequenceId) {
@@ -389,7 +398,7 @@ export function listInboxForEntity(db, orgId, { entityType, id, limit = 20 }) {
         c.full_name           AS contact_name,
         conv.channel          AS channel,
         conv.subject          AS subject,
-        conv.last_message     AS body,
+        conv.subject          AS body,
         conv.last_message_at  AS occurred_at,
         conv.updated_at       AS created_at
       FROM tube_conversations conv
@@ -422,7 +431,7 @@ export function listInboxForEntity(db, orgId, { entityType, id, limit = 20 }) {
         c.full_name           AS contact_name,
         conv.channel          AS channel,
         conv.subject          AS subject,
-        conv.last_message     AS body,
+        conv.subject          AS body,
         conv.last_message_at  AS occurred_at,
         conv.updated_at       AS created_at
       FROM tube_conversations conv
@@ -445,8 +454,13 @@ export function listInboxForEntity(db, orgId, { entityType, id, limit = 20 }) {
 export function findContactsForEnrich(db, orgId, contactIds) {
   if (!Array.isArray(contactIds) || contactIds.length === 0) return [];
   const placeholders = contactIds.map(() => "?").join(",");
+  // NOTE: tube_contacts does NOT carry a `domain` column (it lives
+  // on tube_organizations). The enrichment providers (Apollo /
+  // Surfe / Pixxi) match on email + linkedin_url + name, so we
+  // pass those up. Operators get the company match downstream
+  // by joining the enrichment JSON to tube_organizations.
   return db.prepare(`
-    SELECT id, full_name, first_name, last_name, email, phone, linkedin_url, domain,
+    SELECT id, full_name, first_name, last_name, email, phone, linkedin_url,
            source, source_id
     FROM tube_contacts
     WHERE org_id = ? AND id IN (${placeholders})

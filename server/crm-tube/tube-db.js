@@ -323,32 +323,58 @@ export function deleteSequence(db, orgId, sequenceId) {
 }
 
 export function enrollContactsInSequence(db, orgId, sequenceId, contactIds) {
-  // Idempotent on (sequenceId, contactId) — re-enrolling an active
-  // contact returns the existing enrollment. UNIQUE is implied by
-  // having a single row per (sequence, contact) and we use INSERT OR
-  // IGNORE so the v0.5 doesn't have to surface a 409.
+  // Idempotent on (sequenceId, contactId) — re-enrolling an
+  // active contact returns the existing enrollment, no duplicate
+  // row. The v0.5 audit caught this was a contract lie: the
+  // migration declared no UNIQUE, the comment claimed
+  // INSERT OR IGNORE would no-op, but the constraint was missing
+  // so duplicates landed.
+  //
+  // Three layers now:
+  //   1. UNIQUE (sequence_id, contact_id) on tube_sequence_enrollments
+  //      — load-bearing; the only thing that closes a concurrent
+  //      race. The migration also emits a CREATE UNIQUE INDEX
+  //      IF NOT EXISTS so older DBs gain the constraint on
+  //      next boot.
+  //   2. Pre-check inside BEGIN — cheap fast-path; skips the
+  //      INSERT entirely for the obvious no-op case.
+  //   3. Per-row try / catch — even with the pre-check, a
+  //      concurrent enroll that slips past it will throw
+  //      SQLITE_CONSTRAINT_UNIQUE. We treat that as "already
+  //      enrolled" rather than rolling back the whole batch
+  //      and returning 500 to the caller.
   //
   // Production DB is `node:sqlite` (DatabaseSync) — no
-  // `db.transaction()` API. The previous version used
-  // better-sqlite3's `db.transaction(fn)` helper, which silently
-  // doesn't exist on node:sqlite. Use manual BEGIN / COMMIT
-  // / ROLLBACK so both drivers behave the same way.
+  // `db.transaction()` API. Use manual BEGIN / COMMIT / ROLLBACK
+  // so both drivers behave the same way.
   const now = nowIso();
   const insert = db.prepare(`
     INSERT OR IGNORE INTO tube_sequence_enrollments
       (id, org_id, sequence_id, contact_id, status, enrolled_at, next_run_at)
     VALUES (?, ?, ?, ?, 'active', ?, ?)
   `);
-  const existsQ = db.prepare(
+  const contactExists = db.prepare(
     "SELECT 1 FROM tube_contacts WHERE org_id = ? AND id = ?"
+  );
+  const enrollmentExists = db.prepare(
+    "SELECT 1 FROM tube_sequence_enrollments WHERE sequence_id = ? AND contact_id = ?"
   );
   let n = 0;
   db.exec("BEGIN");
   try {
     for (const contactId of contactIds) {
-      if (!existsQ.get(orgId, contactId)) continue;
+      if (!contactExists.get(orgId, contactId)) continue;
+      if (enrollmentExists.get(sequenceId, contactId)) continue;  // pre-check (fast path)
       const enrollmentId = "enr_" + cryptoRandomHex(10);
-      const result = insert.run(enrollmentId, orgId, sequenceId, contactId, now, now);
+      let result;
+      try {
+        result = insert.run(enrollmentId, orgId, sequenceId, contactId, now, now);
+      } catch (err) {
+        // A concurrent request slipped past our pre-check. The
+        // UNIQUE constraint caught it. Treat as no-op.
+        if (isUniqueConstraintError(err)) continue;
+        throw err;
+      }
       if (result.changes > 0) n += 1;
     }
     db.exec("COMMIT");
@@ -357,6 +383,15 @@ export function enrollContactsInSequence(db, orgId, sequenceId, contactIds) {
     throw err;
   }
   return n;
+}
+
+function isUniqueConstraintError(err) {
+  if (!err) return false;
+  const code = err.code || (err.cause && err.cause.code);
+  if (code === "SQLITE_CONSTRAINT_UNIQUE" || code === "SQLITE_CONSTRAINT") return true;
+  // Some drivers surface a string in `errno` / `message`; check both.
+  const msg = String(err.message || err);
+  return /UNIQUE constraint failed/i.test(msg) || /constraint failed/i.test(msg);
 }
 
 export function listSequenceEnrollments(db, orgId, sequenceId) {

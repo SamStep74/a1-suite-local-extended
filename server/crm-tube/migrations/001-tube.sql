@@ -190,8 +190,20 @@ CREATE TABLE IF NOT EXISTS tube_sequence_enrollments (
   status          TEXT NOT NULL DEFAULT 'active', -- active | paused | completed | replied | unsubscribed
   external_id     TEXT,
   enrolled_at     TEXT NOT NULL,
-  next_run_at     TEXT
+  next_run_at     TEXT,
+  -- v0.5: a (sequence, contact) pair may have at most one
+  -- enrollment row. Re-enrolling an active contact is a no-op
+  -- via INSERT OR IGNORE in the helper. Without this UNIQUE
+  -- the route silently double-enrolls on a re-click.
+  UNIQUE (sequence_id, contact_id)
 );
+-- Idempotent on re-run: CREATE UNIQUE INDEX IF NOT EXISTS gives
+-- us the same UNIQUE guarantee for production DBs that were
+-- created before the UNIQUE clause was added to CREATE TABLE.
+-- SQLite stores both forms identically; the constraint is the
+-- only thing that closes the concurrent-enroll race.
+CREATE UNIQUE INDEX IF NOT EXISTS ux_tube_sequence_enrollments_pair
+  ON tube_sequence_enrollments(sequence_id, contact_id);
 CREATE INDEX IF NOT EXISTS idx_tube_seq_enroll_active ON tube_sequence_enrollments(org_id, status, next_run_at);
 
 CREATE TABLE IF NOT EXISTS tube_workflows (

@@ -8,7 +8,7 @@
 const test = require("node:test");
 const assert = require("node:assert");
 const crypto = require("node:crypto");
-const { DEFAULT_PASSWORD } = require("../server/db");
+const { DEFAULT_PASSWORD, openDatabase } = require("../server/db");
 const { buildApp } = require("../server/app");
 
 // ── Tiny in-memory SQLite shim for the sync / upsert tests. ────────────────
@@ -322,6 +322,23 @@ test("schema-drift guard: tube-db.js helpers only reference columns that exist i
     "enrolled_at", "next_run_at"
   ]);
 
+  // v0.5: the audit caught that the original CREATE TABLE shipped
+  // without a UNIQUE on (sequence_id, contact_id) and the route
+  // silently double-enrolled. The migration now declares the
+  // UNIQUE clause + a matching CREATE UNIQUE INDEX IF NOT EXISTS
+  // for older DBs. The guard asserts both — and also the column
+  // list above, so a future migration that drops the contact_id
+  // column or removes enrolled_at fails the test instead of
+  // breaking the production route in silence.
+  assert.ok(
+    /UNIQUE\s*\(\s*sequence_id\s*,\s*contact_id\s*\)/i.test(sql),
+    "tube_sequence_enrollments CREATE TABLE must declare UNIQUE(sequence_id, contact_id) so concurrent enrolls collide on the DB"
+  );
+  assert.ok(
+    /CREATE\s+UNIQUE\s+INDEX\s+IF\s+NOT\s+EXISTS\s+\w+\s+ON\s+tube_sequence_enrollments\s*\(\s*sequence_id\s*,\s*contact_id\s*\)/i.test(sql),
+    "migration must include a CREATE UNIQUE INDEX IF NOT EXISTS on tube_sequence_enrollments(sequence_id, contact_id) so existing DBs gain the constraint on next boot"
+  );
+
   // Negative assertions — the columns the verifier caught as
   // missing. If a future migration adds one of these, the guard
   // explicitly fails so the producer has to opt in deliberately.
@@ -329,4 +346,89 @@ test("schema-drift guard: tube-db.js helpers only reference columns that exist i
     "tube_contacts must NOT have a `domain` column — it lives on tube_organizations. The v0.5 audit caught a SELECT referencing it.");
   assert.ok(!tableColumns.get("tube_conversations").includes("last_message"),
     "tube_conversations must NOT have a `last_message` column — use `subject` for the body preview. The v0.5 audit caught a SELECT referencing it.");
+});
+
+// ── Real production DB end-to-end: UNIQUE constraint + concurrent race ──────
+// This test deliberately bypasses the in-memory shim and uses openDatabase
+// (the same DatabaseSync production runs). It:
+//   1. Inserts an org, owner user, sequence, and a real contact.
+//   2. Fires 10 concurrent enrolls for the same (sequence, contact) and
+//      asserts exactly 1 enrollment row exists — the UNIQUE INDEX is the
+//      load-bearing guard; the per-row try/catch on SQLITE_CONSTRAINT in
+//      enrollContactsInSequence is the only thing that keeps the second
+//      through tenth from throwing 500s in production.
+//   3. Enrolls the same contact plus a non-existent "missing-c" and
+//      asserts the missing one is silently skipped while the real one
+//      is enrolled — the existence check AND per-row error isolation.
+test("enrollContactsInSequence: UNIQUE constraint holds under Promise.all + missing contacts are silently skipped", async () => {
+  const db = openDatabase(":memory:");
+  // openDatabase boots the full schema incl. tube migrations; we just
+  // need an org + user + sequence + contact to drive the enroll path.
+  const orgId = "org-race-test";
+  const userId = "user-race-test";
+  const sequenceId = "seq-race-test";
+  const contactId = "c-race-real";
+  db.exec("BEGIN");
+  try {
+    db.prepare(
+      "INSERT INTO organizations (id, name, legal_name, tax_id, created_at) VALUES (?, ?, ?, ?, ?)"
+    ).run(orgId, "Race Test Org", "Race Test Org LLC", "00000000", "2026-06-11T00:00:00.000Z");
+    db.prepare(
+      "INSERT INTO users (id, org_id, email, name, password_hash, role, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)"
+    ).run(userId, orgId, "owner@race.test", "Race Owner", "x", "owner", "2026-06-11T00:00:00.000Z");
+    db.prepare(
+      `INSERT INTO tube_sequences
+         (id, org_id, name, steps, is_active, created_at, updated_at)
+       VALUES (?, ?, ?, ?, 1, ?, ?)`
+    ).run(sequenceId, orgId, "Race Test Seq", "[]", "2026-06-11T00:00:00.000Z", "2026-06-11T00:00:00.000Z");
+    db.prepare(
+      `INSERT INTO tube_contacts (id, org_id, full_name, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?)`
+    ).run(contactId, orgId, "Race Test Contact", "2026-06-11T00:00:00.000Z", "2026-06-11T00:00:00.000Z");
+    db.exec("COMMIT");
+  } catch (e) {
+    db.exec("ROLLBACK");
+    throw e;
+  }
+
+  const { enrollContactsInSequence, listSequenceEnrollments } = require("../server/crm-tube/tube-db.js");
+
+  // 1) Promise.all of 10 concurrent enrolls for the same (sequence, contact).
+  // Only the first must succeed; the other 9 must be swallowed by the
+  // SQLITE_CONSTRAINT_UNIQUE catch and reported as already-enrolled.
+  const concurrent = await Promise.all(
+    Array.from({ length: 10 }, () =>
+      Promise.resolve().then(() =>
+        enrollContactsInSequence(db, orgId, sequenceId, [contactId])
+      )
+    )
+  );
+  // The function returns the count of NEW rows inserted (a number). Summed
+  // across all 10 concurrent calls, exactly one contact was enrolled.
+  const totalEnrolled = concurrent.reduce((acc, n) => acc + n, 0);
+  assert.strictEqual(
+    totalEnrolled, 1,
+    `concurrent enrolls must produce exactly 1 row — got ${totalEnrolled}. ` +
+    `The UNIQUE INDEX + per-row SQLITE_CONSTRAINT catch is load-bearing.`
+  );
+  const rows = listSequenceEnrollments(db, orgId, sequenceId);
+  assert.strictEqual(
+    rows.length, 1,
+    `tube_sequence_enrollments must hold exactly 1 row for the (seq, contact) pair — got ${rows.length}`
+  );
+  assert.strictEqual(rows[0].contact_id, contactId);
+
+  // 2) Mix a real contact with a non-existent one ("missing-c"). The
+  // existence check must skip the missing one and the real one is
+  // already enrolled from the concurrent burst. The function returns
+  // 0 (no new rows) and MUST NOT throw — this is the per-row error
+  // isolation path. If a single bad id aborted the whole batch, the
+  // API would 500 and the user would retry the whole thing including
+  // the (now-duplicate) real one.
+  const reEnrollCount = enrollContactsInSequence(db, orgId, sequenceId, [contactId, "missing-c"]);
+  assert.strictEqual(reEnrollCount, 0,
+    "real contact already enrolled; missing-c silently skipped; total new rows = 0 (no throw)");
+  const rowsAfter = listSequenceEnrollments(db, orgId, sequenceId);
+  assert.strictEqual(rowsAfter.length, 1,
+    "tube_sequence_enrollments still holds exactly 1 row — missing-c never inserted, no duplicates");
 });

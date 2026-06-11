@@ -12637,3 +12637,89 @@ textarea {
 .ai-toggle { display: flex; align-items: center; gap: 8px; font-size: 13px; }
 .ai-toggle input { width: auto; }
 @media (max-width: 720px) { .ai-model-grid { grid-template-columns: 1fr; } }
+
+/* CRM Tube v0.5 — deals toolbar + list view + drawer */
+.crm-deals-toolbar {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+  margin-bottom: 12px;
+}
+.crm-deals-search,
+.crm-contacts-search {
+  flex: 1 1 220px; min-width: 180px;
+  padding: 7px 10px; border: 1px solid var(--line); border-radius: var(--radius);
+  background: var(--surface); color: var(--ink);
+}
+.crm-deals-toolbar select,
+.crm-contacts-toolbar select {
+  padding: 6px 8px; border: 1px solid var(--line); border-radius: var(--radius);
+  background: var(--surface); color: var(--ink);
+}
+.crm-deals-view-toggle { display: inline-flex; border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
+.crm-deals-view-toggle button {
+  padding: 6px 12px; background: transparent; border: 0; cursor: pointer; color: var(--ink);
+  border-left: 1px solid var(--line);
+}
+.crm-deals-view-toggle button:first-child { border-left: 0; }
+.crm-deals-view-toggle button[aria-selected="true"] { background: var(--teal-soft); color: var(--teal); }
+
+.crm-deals-kanban { display: flex; gap: 12px; overflow-x: auto; padding-bottom: 8px; }
+.crm-deals-list { width: 100%; border-collapse: collapse; }
+.crm-deals-list th, .crm-deals-list td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); }
+.crm-deals-list th { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+.crm-deals-list-row { cursor: pointer; }
+.crm-deals-list-row:hover { background: var(--teal-soft); }
+
+.crm-deals-drawer { position: fixed; inset: 0; z-index: 50; display: flex; }
+.crm-deals-drawer-backdrop { position: absolute; inset: 0; background: rgba(15, 23, 42, 0.45); }
+.crm-deals-drawer-panel {
+  position: relative; margin-left: auto; width: min(420px, 100%); height: 100%;
+  background: var(--surface); border-left: 1px solid var(--line); padding: 16px 18px; overflow-y: auto;
+}
+.crm-deals-drawer-panel header { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.crm-deals-drawer-panel header h3 { margin: 0; }
+.crm-deals-drawer-panel header button { background: transparent; border: 0; font-size: 22px; cursor: pointer; color: var(--ink); }
+.crm-deals-drawer-meta { display: grid; grid-template-columns: 110px 1fr; gap: 6px 10px; margin: 12px 0; font-size: 13px; }
+.crm-deals-drawer-meta dt { color: var(--muted); }
+.crm-deals-drawer-meta dd { margin: 0; }
+.crm-deals-drawer-activities { list-style: none; padding: 0; margin: 0; display: grid; gap: 8px; }
+.crm-deals-drawer-activities li { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+.crm-channel { font-size: 10px; padding: 2px 6px; border-radius: 999px; background: var(--teal-soft); color: var(--teal); text-transform: uppercase; letter-spacing: 0.04em; }
+.crm-deals-drawer-activity-subject { flex: 1 1 auto; }
+
+/* Contacts v0.5 */
+.crm-contacts-toolbar {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+  margin-bottom: 12px;
+}
+.crm-contacts-bulk { display: inline-flex; align-items: center; gap: 6px; padding-left: 8px; border-left: 1px solid var(--line); }
+.crm-contacts-bulk button { padding: 5px 10px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); cursor: pointer; }
+.crm-contacts-bulk button:hover { background: var(--teal-soft); }
+.crm-contacts-bulk-result { padding: 8px 10px; border-radius: var(--radius); background: var(--teal-soft); color: var(--teal); font-size: 13px; margin-bottom: 10px; }
+.crm-contacts-bulk-result.is-error { background: rgba(178, 58, 72, 0.1); color: var(--ruby); }
+.crm-tube-table tr.is-selected { background: var(--teal-soft); }
+
+/* Sequence editor v0.5 */
+.crm-sequence-list { list-style: none; padding: 0; margin: 12px 0; display: flex; flex-wrap: wrap; gap: 8px; }
+.crm-sequence-list li button {
+  padding: 8px 12px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); cursor: pointer; display: flex; flex-direction: column; align-items: flex-start; gap: 2px;
+}
+.crm-sequence-list li button.is-active { border-color: var(--teal); background: var(--teal-soft); }
+.crm-sequence-editor { margin-top: 16px; padding: 12px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
+.crm-sequence-editor-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 12px; }
+.crm-sequence-editor-toolbar input { flex: 1 1 200px; padding: 6px 10px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg); }
+.crm-sequence-step-palette { display: inline-flex; flex-wrap: wrap; gap: 4px; }
+.crm-sequence-step-palette button { padding: 5px 10px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg); cursor: pointer; }
+.crm-sequence-step-palette button:hover { background: var(--teal-soft); }
+.crm-sequence-editor-toolbar button.primary { padding: 6px 14px; background: var(--teal); color: #fff; border: 0; border-radius: var(--radius); cursor: pointer; }
+.crm-sequence-editor-toolbar button.primary:disabled { opacity: 0.5; cursor: not-allowed; }
+.crm-sequence-steps { list-style: none; padding: 0; margin: 0; display: grid; gap: 10px; }
+.crm-sequence-step { border: 1px solid var(--line); border-radius: var(--radius); padding: 10px 12px; background: var(--bg); }
+.crm-sequence-step header { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.crm-sequence-step-num { display: inline-flex; align-items: center; justify-content: center; min-width: 24px; height: 24px; padding: 0 6px; border-radius: 12px; background: var(--teal); color: #fff; font-size: 12px; }
+.crm-sequence-step-controls { margin-left: auto; display: inline-flex; gap: 4px; }
+.crm-sequence-step-controls button { padding: 2px 8px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); cursor: pointer; }
+.crm-sequence-step-body { display: grid; gap: 8px; }
+.crm-sequence-step-body label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); }
+.crm-sequence-step-body input, .crm-sequence-step-body textarea, .crm-sequence-step-body select {
+  padding: 6px 8px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); color: var(--ink); font: inherit;
+}

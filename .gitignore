@@ -13,3 +13,4 @@ public/
 reports/
 web/node_modules/
 deploy/*.log
+evals/karpathy/results/

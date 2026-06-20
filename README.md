@@ -164,3 +164,25 @@ Mac or client machine.
 ```bash
 npm test
 ```
+
+## Karpathy Eval Harness
+
+This repo exposes a narrow product-research contract for CRM Tube webhook intake:
+
+```bash
+npm run karpathy:list
+npm run karpathy:program -- crm-tube-webhook-contract
+npm run karpathy:run -- crm-tube-webhook-contract --best 0
+node scripts/check-crm-tube-webhook-contract.mjs
+```
+
+The `crm-tube-webhook-contract` eval uses `failing_checks` as a minimize metric and
+keeps the editable surface limited to `server/crm-tube/sync.js`. It protects
+provider-specific signature checks, configured-secret fail-closed behavior,
+event-id plus payload-hash deduplication, unknown-connector rejection, and
+secret-free eval output with focused read-only tests plus supplemental probes.
+
+The harness uses `@a1/ai` when installed, or a nearby `A1-AI-Core` checkout when
+present. In a clean clone it bootstraps the pinned public A1-AI-Core runner into
+the user cache; set `A1_AI_CORE_PATH` or `A1_AI_CORE_CACHE_DIR` to override that
+location for CI.

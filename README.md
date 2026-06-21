@@ -44,6 +44,22 @@ operator adds the host to `ARMOSPHERA_ONE_EGRESS_ALLOWLIST`):
 > The reference pattern is not in this product — it is historical context only
 > that this module is built on, sovereignly. No data leaves your server.
 
+## Karpathy Evals
+
+This repo can run A1 product-research eval lanes through the shared
+`../A1-AI-Core` runner:
+
+```bash
+npm run karpathy:list
+npm run karpathy:program -- crm-tube-webhook-contract
+npm run karpathy:run -- crm-tube-webhook-contract
+```
+
+The `crm-tube-webhook-contract` lane verifies the CRM Tube inbound connector
+contract: documented webhook signature checks, fail-closed tamper/missing
+signature behavior when a secret exists, duplicate delivery deduplication, and
+unknown connector rejection without leaking webhook secrets in eval output.
+
 ## Run (local server)
 
 ```bash

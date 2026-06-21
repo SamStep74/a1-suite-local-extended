@@ -11,5 +11,6 @@ node_modules
 npm-debug.log*
 public/
 reports/
+evals/karpathy/results/
 web/node_modules/
 deploy/*.log

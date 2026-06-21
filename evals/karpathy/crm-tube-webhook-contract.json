@@ -1,0 +1,42 @@
+{
+  "id": "crm-tube-webhook-contract",
+  "productName": "A1 Suite Extended CRM Tube webhook contract",
+  "runTag": "2026-06-20-crm-tube-webhook-contract",
+  "branchPrefix": "karpathy/",
+  "editableFiles": [
+    "server/crm-tube/sync.js"
+  ],
+  "readOnlyFiles": [
+    "scripts/check-crm-tube-webhook-contract.mjs",
+    "test/crm-tube.test.js"
+  ],
+  "contextFiles": [
+    "README.md",
+    "server/crm-tube/registry.js",
+    "server/crm-tube/sync.js",
+    "server/crm-tube/tube-app.js",
+    "server/crm-tube/migrations/001-tube.sql",
+    "test/crm-tube.test.js"
+  ],
+  "guardrails": [
+    "Keep webhook signature verification provider-specific and fail-closed whenever a connector webhook secret is configured.",
+    "Keep no-secret sandbox behavior explicit and documented; do not silently weaken configured-secret checks.",
+    "Keep inbound webhook delivery idempotent by event id plus payload hash so duplicate provider retries do not create duplicate processing rows.",
+    "Reject unknown connectors without persisting rows, creating audit events, or widening accepted connector keys.",
+    "Do not expose webhook secrets, computed signatures, session cookies, or tenant credentials in route responses, logs, or eval output."
+  ],
+  "eval": {
+    "command": "node",
+    "args": [
+      "scripts/check-crm-tube-webhook-contract.mjs"
+    ],
+    "metric": {
+      "name": "failing_checks",
+      "direction": "minimize"
+    },
+    "successMetricValue": 0,
+    "failureMetricValue": 1,
+    "timeBudgetMinutes": 5,
+    "timeoutMinutes": 10
+  }
+}

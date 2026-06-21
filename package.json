@@ -12,6 +12,9 @@
     "dev:lan": "HOST=0.0.0.0 NODE_ENV=development node --watch server/index.js",
     "build:ui": "npm --prefix web install && npm --prefix web run build",
     "test": "node --test --test-concurrency=4 --test-timeout=60000",
+    "karpathy:list": "node scripts/karpathy-eval.mjs --list",
+    "karpathy:program": "node scripts/karpathy-eval.mjs --program",
+    "karpathy:run": "node scripts/karpathy-eval.mjs --run",
     "smoke": "node scripts/smoke.js",
     "install:server": "bash deploy/install.sh",
     "backup": "bash deploy/backup.sh"
